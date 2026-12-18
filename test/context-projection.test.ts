@@ -2,7 +2,7 @@
  * Aervox｜思隅 @aervox/core — 上下文投影、保真事实清单与真实摘要压缩测试（ITER-032）
  *
  * 验收目标：
- * 1. 伴学保真事实清单：学习目标、未解决错因、用户偏好、承诺及来源在任何裁剪下均保真；
+ * 1. 权威事实清单（通用机制）：宿主注入的权威事实分类在任何裁剪下均保真；内核不含伴学等领域词汇（ADR-021）；
  * 2. 上下文投影（PI-01 context_edit）：原历史完整保留，模型可见视图支持按 ID/谓词隐藏；
  * 3. 工具组配对防腐：隐藏 assistant 级联隐藏下游 tool；不完整/孤立 tool 调用被剔除，严禁模型 400；
  * 4. 超大工具输出有界截断：超出阈值的工具结果保留首尾与显式标记，不爆上下文窗口；
@@ -19,43 +19,52 @@ import {
   groupMessagesByToolBoundary,
   projectContextToModelVisible,
   truncateToolMessage,
-  type GroundingFacts,
+  type GroundingFactSection,
   type PromptMessage,
   type SummaryGenerator,
 } from "../src/index.js";
 
-describe("伴学保真事实清单 (Grounding Facts - ITER-032)", () => {
+describe("权威事实清单 (Grounding Facts - ITER-032)", () => {
   it("buildGroundingFactsPrompt：空事实返回空串", () => {
     expect(buildGroundingFactsPrompt()).toBe("");
-    expect(buildGroundingFactsPrompt({})).toBe("");
-    expect(buildGroundingFactsPrompt({ learningGoals: [] })).toBe("");
+    expect(buildGroundingFactsPrompt([])).toBe("");
+    expect(buildGroundingFactsPrompt([{ title: "空分类", items: [] }])).toBe("");
   });
 
-  it("buildGroundingFactsPrompt：正确格式化各分类事实及来源引用", () => {
-    const facts: GroundingFacts = {
-      learningGoals: [
-        "掌握二叉树层序遍历",
-        { text: "理解动态规划无后效性", source: "错题本 #12" },
-      ],
-      unresolvedMistakes: [
-        { text: "边界条件经常遗漏 root === null", source: "LeetCode 102" },
-      ],
-      userPreferences: [
-        "更倾向于先给代码框架而非直接给完整题解",
-      ],
-      commitments: [
-        { text: "下一次对话时优先检查 DP 状态转移方程写出情况", source: "Turn #4" },
-      ],
-      customSections: [
-        {
-          title: "复习优先级",
-          items: ["高频考察题型：二叉树、贪心"],
-        },
-      ],
-    };
+  it("buildGroundingFactsPrompt：按宿主提供的分类与来源引用格式化，不含内核领域词汇", () => {
+    const sections: GroundingFactSection[] = [
+      {
+        title: "当前学习目标",
+        items: [
+          "掌握二叉树层序遍历",
+          { text: "理解动态规划无后效性", source: "错题本 #12" },
+        ],
+      },
+      {
+        title: "未解决错因与误区",
+        items: [
+          { text: "边界条件经常遗漏 root === null", source: "LeetCode 102" },
+        ],
+      },
+      {
+        title: "用户持久偏好",
+        items: ["更倾向于先给代码框架而非直接给完整题解"],
+      },
+      {
+        title: "承诺与待办",
+        items: [
+          { text: "下一次对话时优先检查 DP 状态转移方程写出情况", source: "Turn #4" },
+        ],
+      },
+      {
+        title: "复习优先级",
+        items: ["高频考察题型：二叉树、贪心"],
+      },
+    ];
 
-    const prompt = buildGroundingFactsPrompt(facts);
-    expect(prompt).toContain("## 伴学保真事实清单");
+    const prompt = buildGroundingFactsPrompt(sections);
+    expect(prompt).toContain("## 权威事实清单");
+    expect(prompt).toContain("### 当前学习目标");
     expect(prompt).toContain("掌握二叉树层序遍历");
     expect(prompt).toContain("理解动态规划无后效性 (来源: 错题本 #12)");
     expect(prompt).toContain("边界条件经常遗漏 root === null (来源: LeetCode 102)");
@@ -63,13 +72,15 @@ describe("伴学保真事实清单 (Grounding Facts - ITER-032)", () => {
     expect(prompt).toContain("下一次对话时优先检查 DP 状态转移方程写出情况 (来源: Turn #4)");
     expect(prompt).toContain("### 复习优先级");
     expect(prompt).toContain("高频考察题型：二叉树、贪心");
+    // ADR-021：公开出口不含产品提示词，领域词汇只由宿主注入
+    expect(prompt).not.toContain("伴学");
   });
 
   it("createGroundingFactsContextBuilder：作为独立 builder 注入 system", async () => {
-    const facts: GroundingFacts = {
-      learningGoals: ["学习 Rust 所有权与生命周期"],
-    };
-    const builder = createGroundingFactsContextBuilder(facts);
+    const sections: GroundingFactSection[] = [
+      { title: "当前学习目标", items: ["学习 Rust 所有权与生命周期"] },
+    ];
+    const builder = createGroundingFactsContextBuilder(sections);
     const ctx = await builder.build({
       turnId: "t1",
       sessionId: "s1",
@@ -358,7 +369,7 @@ describe("真实摘要压缩与失败可见性 (Compaction & Summarization - ITE
   });
 });
 
-describe("统合 ContextBuilder 组合器 (Composer with GroundingFacts & Projection - ITER-032)", () => {
+describe("统合 ContextBuilder 组合器 (Composer with Grounding Facts & Projection - ITER-032)", () => {
   it("异步 Base 补入的历史同样经过隐藏、配对和有界截断", async () => {
     const history: PromptMessage[] = [
       { id: "hidden", role: "user", content: "private history" },
@@ -378,10 +389,10 @@ describe("统合 ContextBuilder 组合器 (Composer with GroundingFacts & Projec
   });
 
   it("统一 composer：同时生效 baseSystemPrompt, groundingFacts, skills, inbox, projection 与 compaction", async () => {
-    const groundingFacts: GroundingFacts = {
-      learningGoals: ["期末高数冲刺"],
-      commitments: ["每天两道微积分题目"],
-    };
+    const groundingFacts: GroundingFactSection[] = [
+      { title: "当前学习目标", items: ["期末高数冲刺"] },
+      { title: "承诺与待办", items: ["每天两道微积分题目"] },
+    ];
 
     const summarizer: SummaryGenerator = vi.fn(async () => "历史练习进度总结");
 

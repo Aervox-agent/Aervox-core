@@ -56,7 +56,7 @@ export interface PromptMessage {
   reasoning?: string;
 }
 
-/** 伴学保真事实单项（ITER-032：学习目标、未解决错因、偏好、承诺） */
+/** 权威事实单项（通用形态：text 必填，来源等元数据可选；领域语义由宿主定义） */
 export interface GroundingFactItem {
   id?: string;
   text: string;
@@ -64,18 +64,11 @@ export interface GroundingFactItem {
   createdAt?: string;
 }
 
-/** 伴学必须保真的事实清单（ITER-032：历史裁剪或压缩时绝对保真） */
-export interface GroundingFacts {
-  /** 当前学习目标 */
-  learningGoals?: (string | GroundingFactItem)[];
-  /** 未解决错因与认知误区 */
-  unresolvedMistakes?: (string | GroundingFactItem)[];
-  /** 用户持久偏好 */
-  userPreferences?: (string | GroundingFactItem)[];
-  /** 对用户的承诺与待办 */
-  commitments?: (string | GroundingFactItem)[];
-  /** 自定义扩展事实分类 */
-  customSections?: Array<{ title: string; items: (string | GroundingFactItem)[] }>;
+/** 权威事实分类（ITER-032：历史裁剪或压缩时绝对保真的通用载体） */
+export interface GroundingFactSection {
+  /** 分类标题（如「当前学习目标」「未解决错因」），由宿主提供，内核不预设领域词汇（ADR-021） */
+  title: string;
+  items: (string | GroundingFactItem)[];
 }
 
 /** 上下文投影策略（ITER-032 / PI-01 context_edit） */

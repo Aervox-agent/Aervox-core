@@ -10,7 +10,7 @@ import type {
   AgentInboxItem,
   ContextCompactionResult,
   ContextProjectionOptions,
-  GroundingFacts,
+  GroundingFactSection,
   PromptContext,
   PromptMessage,
   SkillDescriptor,
@@ -320,8 +320,8 @@ export interface ContextBuilderOptions {
   inbox?: boolean;
   /** 基础系统根提示词配置（包含工具使用指引与人设） */
   baseSystemPrompt?: BaseSystemPromptOptions;
-  /** ITER-032：伴学保真事实清单（学习目标、错因、偏好、承诺） */
-  groundingFacts?: GroundingFacts;
+  /** ITER-032：权威事实清单（通用保真机制；领域分类标题与措辞由宿主提供，内核不含产品提示词） */
+  groundingFacts?: GroundingFactSection[];
   /** 阶段 5b：Skill 清单（空数组或未提供=不注入） */
   skills?: SkillDescriptor[];
   /** ITER-032：上下文投影配置（隐藏消息、超大工具结果截断、配对防腐） */
@@ -378,8 +378,8 @@ export function createComposedContextBuilder(
     };
   }
 
-  // 2) ITER-032：保真事实清单（追加在 Base Prompt 后面）
-  if (groundingFacts) {
+  // 2) ITER-032：权威事实清单（追加在 Base Prompt 后面）
+  if (groundingFacts && groundingFacts.length > 0) {
     builder = createGroundingFactsContextBuilder(groundingFacts, builder);
   }
 

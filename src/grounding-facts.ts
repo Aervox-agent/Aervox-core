@@ -1,12 +1,13 @@
 /**
- * Aervox｜思隅 @aervox/core — 伴学保真事实清单（ITER-032）
+ * Aervox｜思隅 @aervox/core — 权威事实清单 (Grounding Facts, ITER-032)
  *
- * 伴学模型可见上下文从权威历史重建，首要保障关键伴学事实清单保真：
- * 包含当前学习目标、未解决错因、用户偏好与对用户的承诺及来源。
- * 在上下文压缩或滑动窗口裁剪发生时，事实清单绝对保真，不受消息省略影响。
+ * 通用保真机制：模型可见上下文从权威历史重建时，宿主注入的权威事实清单
+ * 在上下文压缩或滑动窗口裁剪发生时绝对保真，不受消息省略影响。
+ * 内核不预设领域分类与措辞（ADR-021：公开出口不含产品提示词）；
+ * 伴学等领域分类的标题与条目由宿主经 `GroundingFactSection` 注入。
  */
 import type { ContextBuilderPort } from "./ports.js";
-import type { GroundingFactItem, GroundingFacts, PromptContext, PromptMessage } from "./types.js";
+import type { GroundingFactItem, GroundingFactSection, PromptContext, PromptMessage } from "./types.js";
 import { defaultContextBuilder } from "./default-context-builder.js";
 
 function formatFactItem(item: string | GroundingFactItem): string {
@@ -20,7 +21,7 @@ function formatFactItem(item: string | GroundingFactItem): string {
   return `- ${text}`;
 }
 
-function formatSection(title: string, items?: (string | GroundingFactItem)[]): string[] {
+function formatSection(title: string, items?: readonly (string | GroundingFactItem)[]): string[] {
   if (!items || items.length === 0) return [];
   const lines = items.map(formatFactItem).filter(Boolean);
   if (lines.length === 0) return [];
@@ -28,52 +29,37 @@ function formatSection(title: string, items?: (string | GroundingFactItem)[]): s
 }
 
 /**
- * 格式化伴学保真事实清单提示词。
+ * 格式化权威事实清单提示词。
  * 若无有效事实项，返回空字符串。
  */
-export function buildGroundingFactsPrompt(facts?: GroundingFacts): string {
-  if (!facts) return "";
+export function buildGroundingFactsPrompt(sections?: readonly GroundingFactSection[]): string {
+  if (!sections || sections.length === 0) return "";
 
-  const sections: string[] = [];
-
-  const goals = formatSection("当前学习目标 (Learning Goals)", facts.learningGoals);
-  if (goals.length > 0) sections.push(...goals);
-
-  const mistakes = formatSection("未解决错因与误区 (Unresolved Mistakes)", facts.unresolvedMistakes);
-  if (mistakes.length > 0) sections.push(...mistakes);
-
-  const prefs = formatSection("用户持久偏好 (User Preferences)", facts.userPreferences);
-  if (prefs.length > 0) sections.push(...prefs);
-
-  const commitments = formatSection("承诺与待办 (Commitments)", facts.commitments);
-  if (commitments.length > 0) sections.push(...commitments);
-
-  if (facts.customSections) {
-    for (const custom of facts.customSections) {
-      const customLines = formatSection(custom.title, custom.items);
-      if (customLines.length > 0) sections.push(...customLines);
-    }
+  const blocks: string[] = [];
+  for (const section of sections) {
+    const lines = formatSection(section.title, section.items);
+    if (lines.length > 0) blocks.push(...lines);
   }
 
-  if (sections.length === 0) return "";
+  if (blocks.length === 0) return "";
 
   return [
-    "## 伴学保真事实清单 (Authoritative Grounding Facts)",
+    "## 权威事实清单 (Authoritative Facts)",
     "以下为当前会话已确认的权威事实。无论历史消息如何裁剪或压缩，均必须作为已知事实严格遵循：",
     "",
-    ...sections,
+    ...blocks,
   ].join("\n").trim();
 }
 
 /**
- * 创建保真事实清单 ContextBuilder。
- * 将保真事实清单作为 system 消息前置注入。
+ * 创建权威事实清单 ContextBuilder。
+ * 将事实清单作为 system 消息前置注入。
  */
 export function createGroundingFactsContextBuilder(
-  facts: GroundingFacts,
+  sections: readonly GroundingFactSection[],
   base: ContextBuilderPort = defaultContextBuilder,
 ): ContextBuilderPort {
-  const promptText = buildGroundingFactsPrompt(facts);
+  const promptText = buildGroundingFactsPrompt(sections);
   if (!promptText) return base;
 
   return {
