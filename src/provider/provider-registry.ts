@@ -33,6 +33,7 @@ export interface ModelProviderDescriptor {
 }
 
 export interface CreateProviderOptions {
+  createChatDecoder?: OpenAICompatConfig["createChatDecoder"];
   baseUrl?: string;
   apiKey?: string;
   modelId?: string;
@@ -211,6 +212,7 @@ export class ModelProviderRegistry implements ModelProviderRegistryPort {
 
     if (descriptor.protocol !== "openai-compat") throw new Error(`model_provider_factory_required: ${id}`);
     const compatConfig: OpenAICompatConfig = {
+      createChatDecoder: options.createChatDecoder,
       baseUrl: options.baseUrl ?? descriptor.defaultBaseUrl ?? "http://127.0.0.1:8000/v1",
       apiKey: options.apiKey,
       modelId: options.modelId ?? "default",

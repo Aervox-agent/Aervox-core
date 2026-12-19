@@ -16,6 +16,11 @@ import type { ModelProviderPort } from "../ports.js";
 import type { ModelCapabilities, ModelChunk, ModelRequest, PromptMessage, ToolCallRequest } from "../types.js";
 
 export interface OpenAICompatConfig {
+  /** Host supplies a fresh parser per request. Standalone Core keeps its built-in reader. */
+  createChatDecoder?: (options: { maxBytes: number }) => {
+    push(bytes: Uint8Array): Iterable<ChatCompletionChunk | "[DONE]">;
+    finish(): Iterable<ChatCompletionChunk | "[DONE]">;
+  };
   capabilities?: Pick<ModelCapabilities, "toolCalls" | "reasoning">;
   baseUrl: string;
   apiKey?: string;
@@ -53,6 +58,28 @@ interface ChatCompletionChunk {
     };
     finish_reason?: string | null;
   }>;
+}
+
+// Preserve the standalone wire format without depending on a host package.
+function standaloneDecoder() {
+  const decoder = new TextDecoder();
+  let buffer = "";
+  function* push(bytes: Uint8Array): Generator<ChatCompletionChunk | "[DONE]"> {
+    buffer += decoder.decode(bytes, { stream: true });
+    let end: number;
+    while ((end = buffer.indexOf("\n")) >= 0) {
+      const line = buffer.slice(0, end).trim();
+      buffer = buffer.slice(end + 1);
+      if (!line.startsWith("data:")) continue;
+      const payload = line.slice(5).trim();
+      if (payload === "[DONE]") { yield "[DONE]"; return; }
+      let chunk: ChatCompletionChunk;
+      try { chunk = JSON.parse(payload) as ChatCompletionChunk; }
+      catch { throw new Error("invalid_stream_chunk"); }
+      yield chunk;
+    }
+  }
+  return { push, finish: () => [] };
 }
 
 /** OpenAI-compatible providers only accept [A-Za-z0-9_-] in function names. */
@@ -188,10 +215,10 @@ export function createOpenAICompatProvider(config: OpenAICompatConfig): ModelPro
       armIdleTimer();
 
       reader = res.body.getReader();
-      const decoder = new TextDecoder();
+      const maxBytes = config.maxResponseBytes ?? 8 * 1024 * 1024;
+      const decoder = config.createChatDecoder?.({ maxBytes }) ?? standaloneDecoder();
       // 工具调用分片累积：index → { id, name, arguments }
       const toolAccumulator = new Map<number, { id?: string; name: string; args: string }>();
-      let buffer = "";
       let responseBytes = 0;
       let finished = false;
 
@@ -211,28 +238,16 @@ export function createOpenAICompatProvider(config: OpenAICompatConfig): ModelPro
 
       while (true) {
         const { done, value } = await reader.read();
-        if (done) break;
-        armIdleTimer();
-        responseBytes += value.byteLength;
-        if (responseBytes > (config.maxResponseBytes ?? 8 * 1024 * 1024)) throw new Error("llm_response_limit");
-        buffer += decoder.decode(value, { stream: true });
-
-        let newlineIndex: number;
-        while ((newlineIndex = buffer.indexOf("\n")) >= 0) {
-          const line = buffer.slice(0, newlineIndex).trim();
-          buffer = buffer.slice(newlineIndex + 1);
-          if (!line.startsWith("data:")) continue;
-          const payload = line.slice(5).trim();
-          if (payload === "[DONE]") {
+        if (!done) {
+          armIdleTimer();
+          responseBytes += value.byteLength;
+          if (responseBytes > maxBytes) throw new Error("llm_response_limit");
+        }
+        for (const parsed of done ? decoder.finish() : decoder.push(value)) {
+          controller.signal.throwIfAborted();
+          if (parsed === "[DONE]") {
             if (!finished) yield { text: "", isFinal: true, stopReason: "incomplete" };
             return;
-          }
-
-          let parsed: ChatCompletionChunk;
-          try {
-            parsed = JSON.parse(payload) as ChatCompletionChunk;
-          } catch {
-            throw new Error("invalid_stream_chunk");
           }
 
           if (Number.isFinite(parsed.usage?.total_tokens) && parsed.usage!.total_tokens! >= 0) {
@@ -289,6 +304,7 @@ export function createOpenAICompatProvider(config: OpenAICompatConfig): ModelPro
             }
           }
         }
+        if (done) break;
       }
 
       // EOF cannot turn partial intent into executable tool calls.

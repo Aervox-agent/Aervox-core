@@ -199,6 +199,8 @@ console.log(result.status, result.stepsTaken); // completed 2
 
 `ports.ts`、`types.ts`、`errors.ts` 是契约真源，留在顶层；`executor.ts` 与 `control-context.ts` 是执行主干。目录划分只影响内部路径，三个公开入口的符号集合不受影响。
 
+OpenAI 兼容的 Provider 支持可选的 `createChatDecoder`。宿主可按请求创建解码器，接收 `maxBytes`，通过 `push(bytes)` 和 `finish()` 返回可迭代的增量事件或 `[DONE]`。Core 继续管理读取器、超时、响应总量与工具校验。未注入时使用内置单行解析器。
+
 ## 设计约束
 
 - **零运行时依赖。** `dependencies` 为空；不引入 SQLite、LibSQL、Drizzle 或其他持久层。
