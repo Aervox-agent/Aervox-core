@@ -41,6 +41,27 @@ describe("createOpenAICompatProvider（阶段 2e）", () => {
     vi.unstubAllGlobals();
   });
 
+  it("creates an independent host decoder per response and flushes at EOF", async () => {
+    mockFetch("wire");
+    const createChatDecoder = vi.fn(() => {
+      let text = "";
+      return {
+        push(bytes: Uint8Array) { text += new TextDecoder().decode(bytes); return []; },
+        finish() { return [{ choices: [{ delta: { content: text }, finish_reason: "stop" }] }]; },
+      };
+    });
+    const provider = createOpenAICompatProvider({
+      baseUrl: "http://x/v1", modelId: "m", maxResponseBytes: 4, createChatDecoder,
+    });
+    for (let i = 0; i < 2; i++) {
+      const chunks = await collect(provider);
+      expect(chunks.map(chunk => chunk.text).join("")).toBe("wire");
+      expect(chunks.at(-1)?.isFinal).toBe(true);
+    }
+    expect(createChatDecoder).toHaveBeenCalledTimes(2);
+    expect(createChatDecoder).toHaveBeenCalledWith({ maxBytes: 4 });
+  });
+
   it("reasoning stays with each assistant message and never leaks to another request", async () => {
     const fn = mockFetch(sseBody([]));
     const provider = createOpenAICompatProvider({ baseUrl: "http://x/v1", modelId: "m", seed: 42 });
